@@ -324,6 +324,135 @@ class PulseBudgetTester:
             self.log_test("Dashboard", False, f"Error: {data}")
         return success
 
+    def test_update_account_balance(self):
+        """Test updating account balance via PATCH"""
+        # Get first account
+        success, accounts = self.request('GET', 'accounts', 200)
+        if not success or not accounts:
+            self.log_test("Update account balance", False, "No accounts available")
+            return False
+        
+        account_id = accounts[0]['id']
+        old_balance = accounts[0]['balance']
+        new_balance = old_balance + 500.0
+        
+        success, data = self.request('PATCH', f'accounts/{account_id}', 200, 
+                                    data={"balance": new_balance})
+        if success:
+            actual_balance = data.get('balance', 0)
+            balance_correct = abs(actual_balance - new_balance) < 0.01
+            self.log_test("Update account balance", balance_correct, 
+                         f"Balance updated: {old_balance:.2f} → {actual_balance:.2f}")
+        else:
+            self.log_test("Update account balance", False, f"Error: {data}")
+        return success
+
+    def test_create_iou_request(self):
+        """Test creating an IOU request"""
+        # Get first account
+        success, accounts = self.request('GET', 'accounts', 200)
+        if not success or not accounts:
+            self.log_test("Create IOU request", False, "No accounts available")
+            return False
+        
+        from_account_id = accounts[0]['id']
+        
+        request_data = {
+            "target_email": "alice@example.com",
+            "title": "Test IOU Request",
+            "amount": 150.0,
+            "currency": "INR",
+            "from_account_id": from_account_id,
+            "note": "Test request from backend test"
+        }
+        
+        success, data = self.request('POST', 'requests', 200, data=request_data)
+        if success and 'id' in data:
+            self.created_ids['iou_requests'] = self.created_ids.get('iou_requests', [])
+            self.created_ids['iou_requests'].append(data['id'])
+            self.log_test("Create IOU request", True, 
+                         f"Created request: {data['title']}, Amount: ₹{data['amount']}, Status: {data['status']}")
+        else:
+            self.log_test("Create IOU request", False, f"Error: {data}")
+        return success
+
+    def test_list_requests(self):
+        """Test listing IOU requests"""
+        success, data = self.request('GET', 'requests', 200)
+        if success:
+            incoming_count = len(data.get('incoming', []))
+            outgoing_count = len(data.get('outgoing', []))
+            self.log_test("List IOU requests", True, 
+                         f"Incoming: {incoming_count}, Outgoing: {outgoing_count}")
+        else:
+            self.log_test("List IOU requests", False, f"Error: {data}")
+        return success
+
+    def test_accept_decline_request_as_alice(self):
+        """Test accepting/declining IOU request as Alice"""
+        # Login as Alice
+        alice_creds = {"email": "alice@example.com", "password": "password"}
+        success, data = self.request('POST', 'auth/login', 200, 
+                                    data=alice_creds, use_auth=False)
+        if not success:
+            self.log_test("Accept/Decline request (Alice login)", False, "Failed to login as Alice")
+            return False
+        
+        alice_token = data['tokens']['access_token']
+        old_token = self.access_token
+        self.access_token = alice_token
+        
+        # Get incoming requests for Alice
+        success, requests_data = self.request('GET', 'requests', 200)
+        if not success:
+            self.access_token = old_token
+            self.log_test("Accept/Decline request (get requests)", False, "Failed to get requests")
+            return False
+        
+        incoming = requests_data.get('incoming', [])
+        pending_requests = [r for r in incoming if r.get('status') == 'pending']
+        
+        if not pending_requests:
+            self.access_token = old_token
+            self.log_test("Accept/Decline request", True, "No pending requests to test (expected)")
+            return True
+        
+        # Test decline first request
+        request_id = pending_requests[0]['id']
+        success_decline, decline_data = self.request('POST', f'requests/{request_id}/decline', 200)
+        
+        # Create another request to test accept
+        self.access_token = old_token  # Switch back to demo user
+        success_create, create_data = self.request('POST', 'requests', 200, 
+                                                   data={
+                                                       "target_email": "alice@example.com",
+                                                       "title": "Test Accept Request",
+                                                       "amount": 200.0,
+                                                       "currency": "INR",
+                                                       "from_account_id": accounts[0]['id'] if 'accounts' in locals() else None,
+                                                       "note": "For accept test"
+                                                   })
+        
+        if success_create:
+            new_request_id = create_data['id']
+            self.access_token = alice_token  # Switch to Alice
+            success_accept, accept_data = self.request('POST', f'requests/{new_request_id}/accept', 200)
+            
+            if success_accept:
+                self.log_test("Accept IOU request", True, 
+                             f"Request accepted, Transaction created: {accept_data.get('transaction_id', 'N/A')}")
+            else:
+                self.log_test("Accept IOU request", False, f"Error: {accept_data}")
+        
+        self.access_token = old_token  # Restore demo user token
+        
+        if success_decline:
+            self.log_test("Decline IOU request", True, "Request declined successfully")
+        else:
+            self.log_test("Decline IOU request", False, f"Error: {decline_data}")
+        
+        return success_decline or success_accept
+
     def run_all_tests(self):
         """Run all tests in sequence"""
         print("=" * 60)
