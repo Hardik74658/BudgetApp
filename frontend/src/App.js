@@ -1,52 +1,86 @@
 import { useEffect } from "react";
+import { BrowserRouter, Routes, Route, Navigate, Link } from "react-router-dom";
+import api from "@/lib/api";
 import "@/App.css";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import axios from "axios";
+import { Toaster } from "@/components/ui/sonner";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
-const API = `${BACKEND_URL}/api`;
+const isAuthed = () => !!localStorage.getItem("pb_access_token");
 
-const Home = () => {
-  const helloWorldApi = async () => {
-    try {
-      const response = await axios.get(`${API}/`);
-      console.log(response.data.message);
-    } catch (e) {
-      console.error(e, `errored out requesting / api`);
-    }
-  };
+const Protected = ({ children }) => (isAuthed() ? children : <Navigate to="/auth/login" replace />);
 
-  useEffect(() => {
-    helloWorldApi();
-  }, []);
-
-  return (
-    <div>
-      <header className="App-header">
-        <a
-          className="App-link"
-          href="https://emergent.sh"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <img src="https://avatars.githubusercontent.com/in/1201222?s=120&u=2686cf91179bbafbc7a71bfbc43004cf9ae1acea&v=4" />
-        </a>
-        <p className="mt-5">Building something incredible ~!</p>
-      </header>
+const Nav = () => (
+  <nav className="w-full border-b bg-white/70 backdrop-blur-sm sticky top-0 z-30">
+    <div className="max-w-6xl mx-auto flex items-center justify-between py-3 px-4">
+      <Link to="/" className="font-semibold text-xl" data-testid="topnav-logo">PulseBudget</Link>
+      <div className="flex items-center gap-3">
+        <Link to="/dashboard" data-testid="topnav-dashboard-link" className="text-sm">Dashboard</Link>
+        <Link to="/accounts" data-testid="topnav-accounts-link" className="text-sm">Accounts</Link>
+        <Link to="/transactions" data-testid="topnav-transactions-link" className="text-sm">Transactions</Link>
+        <Link to="/categories" data-testid="topnav-categories-link" className="text-sm">Categories</Link>
+        <Link to="/owes" data-testid="topnav-owes-link" className="text-sm">Owes</Link>
+        <Link to="/profile" data-testid="topnav-profile-link" className="text-sm">Profile</Link>
+      </div>
     </div>
-  );
-};
+  </nav>
+);
+
+const Landing = () => (
+  <div className="min-h-screen bg-white">
+    <Nav />
+    <section className="max-w-6xl mx-auto grid md:grid-cols-2 gap-8 items-center py-16 px-4">
+      <div>
+        <h1 className="text-5xl font-extrabold tracking-tight mb-4" data-testid="hero-title">Track money with joy.</h1>
+        <p className="text-gray-600 mb-6" data-testid="hero-subtitle">Multi-accounts, smart transactions, and friendly owes—on a clean, rounded canvas.</p>
+        <div className="flex gap-3">
+          <Link to="/auth/signup" data-testid="cta-start-tracking">
+            <Button className="rounded-full px-6 py-5 bg-[#4169E1] hover:bg-[#3258cf]" data-testid="hero-primary-cta">Start tracking</Button>
+          </Link>
+          <Link to="/auth/login" data-testid="cta-login">
+            <Button variant="secondary" className="rounded-full px-6 py-5 bg-[#4B0082] text-white hover:opacity-90" data-testid="hero-secondary-cta">Login</Button>
+          </Link>
+        </div>
+      </div>
+      <Card className="rounded-2xl shadow-xl border border-gray-100" data-testid="hero-screenshot-card">
+        <CardContent className="p-6">
+          <div className="h-64 bg-gradient-to-br from-[#90EE90]/30 to-[#4169E1]/20 rounded-xl" />
+        </CardContent>
+      </Card>
+    </section>
+    <footer className="py-8 text-center text-sm text-gray-500" data-testid="footer">© PulseBudget</footer>
+  </div>
+);
+
+import Login from "@/pages/Login";
+import Signup from "@/pages/Signup";
+import Dashboard from "@/pages/Dashboard";
+import Accounts from "@/pages/Accounts";
+import Transactions from "@/pages/Transactions";
+import Categories from "@/pages/Categories";
+import Owes from "@/pages/Owes";
+import Profile from "@/pages/Profile";
 
 function App() {
+  useEffect(() => {
+    api.get("/").catch(() => {});
+  }, []);
   return (
-    <div className="App">
+    <div className="bg-white text-gray-900 min-h-screen">
       <BrowserRouter>
         <Routes>
-          <Route path="/" element={<Home />}>
-            <Route index element={<Home />} />
-          </Route>
+          <Route path="/" element={<Landing />} />
+          <Route path="/auth/login" element={<Login />} />
+          <Route path="/auth/signup" element={<Signup />} />
+          <Route path="/dashboard" element={<Protected><Nav /><Dashboard /></Protected>} />
+          <Route path="/accounts" element={<Protected><Nav /><Accounts /></Protected>} />
+          <Route path="/transactions" element={<Protected><Nav /><Transactions /></Protected>} />
+          <Route path="/categories" element={<Protected><Nav /><Categories /></Protected>} />
+          <Route path="/owes" element={<Protected><Nav /><Owes /></Protected>} />
+          <Route path="/profile" element={<Protected><Nav /><Profile /></Protected>} />
         </Routes>
       </BrowserRouter>
+      <Toaster />
     </div>
   );
 }
