@@ -529,13 +529,13 @@ async def peers_balance(user=Depends(get_current_user)):
     # you created tx -> others owe you
     cursor = db.transactions.find({"user_id": uid, "owes": {"$exists": True, "$ne": []}})
     async for tx in cursor:
-        for oe in tx.get("owes", []):
+        for oe in (tx.get("owes") or []):
             if oe.get("status") == "open":
                 owed_to_you += float(oe.get("amount", 0))
     # others created tx where you appear in owes
     cursor2 = db.transactions.find({"user_id": {"$ne": uid}, "owes.user_id": uid})
     async for tx in cursor2:
-        for oe in tx.get("owes", []):
+        for oe in (tx.get("owes") or []):
             if oe.get("user_id") == uid and oe.get("status") == "open":
                 you_owe += float(oe.get("amount", 0))
     return {"owed_to_you": round(owed_to_you, 2), "you_owe": round(you_owe, 2)}
