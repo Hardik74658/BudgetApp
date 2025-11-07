@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import api from "@/lib/api";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { formatINR } from "@/lib/money";
 
 export default function Dashboard() {
   const [data, setData] = useState(null);
@@ -15,11 +16,11 @@ export default function Dashboard() {
   return (
     <div className="max-w-6xl mx-auto p-4 space-y-6" data-testid="dashboard-page">
       <div className="grid md:grid-cols-3 gap-4">
-        <Card className="rounded-2xl"><CardContent className="p-5"><div className="text-sm text-gray-500">Total Balance</div><div className="text-3xl font-semibold" data-testid="dashboard-total-balance">${data.total_balance.toFixed(2)}</div></CardContent></Card>
-        <Card className="rounded-2xl"><CardContent className="p-5"><div className="text-sm text-gray-500">Owed to you</div><div className="text-3xl font-semibold text-[#90EE90]" data-testid="dashboard-owed-to-you">${data.owed_to_you.toFixed(2)}</div></CardContent></Card>
-        <Card className="rounded-2xl"><CardContent className="p-5"><div className="text-sm text-gray-500">You owe</div><div className="text-3xl font-semibold text-[#DC2626]" data-testid="dashboard-you-owe">${data.you_owe.toFixed(2)}</div></CardContent></Card>
+        <Card className="rounded-2xl card-hover"><CardContent className="p-5"><div className="text-sm text-gray-500">Total Balance</div><div className="text-3xl font-semibold" data-testid="dashboard-total-balance">{formatINR(data.total_balance)}</div></CardContent></Card>
+        <Card className="rounded-2xl card-hover"><CardContent className="p-5"><div className="text-sm text-gray-500">Owed to you</div><div className="text-3xl font-semibold text-[#90EE90]" data-testid="dashboard-owed-to-you">{formatINR(data.owed_to_you)}</div></CardContent></Card>
+        <Card className="rounded-2xl card-hover"><CardContent className="p-5"><div className="text-sm text-gray-500">You owe</div><div className="text-3xl font-semibold text-[#DC2626]" data-testid="dashboard-you-owe">{formatINR(data.you_owe)}</div></CardContent></Card>
       </div>
-      <Card className="rounded-2xl">
+      <Card className="rounded-2xl card-hover">
         <CardContent className="p-5">
           <div className="flex items-center justify-between mb-3">
             <h3 className="font-semibold" data-testid="dashboard-last5-title">Last 5 transactions</h3>
@@ -35,7 +36,7 @@ export default function Dashboard() {
                   </div>
                 </div>
                 <div className={t.type === "income" ? "text-[#90EE90]" : t.type === "expense" ? "text-[#DC2626]" : ""}>
-                  {t.type === "income" ? "+" : t.type === "expense" ? "-" : "±"}${t.amount.toFixed(2)}
+                  {t.type === "income" ? "+" : t.type === "expense" ? "-" : "±"}{formatINR(t.amount)}
                 </div>
                 {t.category_id && <Badge className="rounded-full">{t.category_id.slice(0,6)}</Badge>}
               </div>

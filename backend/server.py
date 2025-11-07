@@ -105,7 +105,7 @@ AccountType = Literal["cash", "bank", "wallet"]
 class AccountCreate(BaseModel):
     name: str
     type: AccountType
-    currency: str = "USD"
+    currency: str = "INR"
     opening_balance: float = 0.0
 
 
@@ -124,6 +124,7 @@ class AccountUpdate(BaseModel):
     name: Optional[str] = None
     type: Optional[AccountType] = None
     currency: Optional[str] = None
+    balance: Optional[float] = None
 
 
 class CategoryCreate(BaseModel):
@@ -160,7 +161,7 @@ class OweEntry(BaseModel):
 class TransactionCreate(BaseModel):
     title: str
     amount: float
-    currency: str = "USD"
+    currency: str = "INR"
     type: TxType
     from_account_id: str
     to_account_id: Optional[str] = None
@@ -201,6 +202,53 @@ class DashboardResp(BaseModel):
     last5: List[Transaction]
 
 
+# New: IOU Request models
+class IOURequestCreate(BaseModel):
+    target_email: EmailStr
+    title: str
+    amount: float
+    currency: str = "INR"
+    from_account_id: str
+    category_id: Optional[str] = None
+    date: datetime = Field(default_factory=now_utc)
+    note: Optional[str] = None
+
+
+class IOURequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    requester_id: str
+    target_id: str
+    title: str
+    amount: float
+    currency: str
+    from_account_id: str
+    category_id: Optional[str] = None
+    date: datetime
+    note: Optional[str] = None
+    status: Literal["pending", "accepted", "declined"]
+    transaction_id: Optional[str] = None
+    created_at: datetime
+
+
+# Edit request models (for tx involving peers)
+class EditRequestCreate(BaseModel):
+    title: Optional[str] = None
+    note: Optional[str] = None
+    category_id: Optional[str] = None
+
+
+class EditRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    transaction_id: str
+    requester_id: str
+    target_id: str
+    proposed: Dict[str, Any]
+    status: Literal["pending", "accepted", "declined"]
+    created_at: datetime
+
+
 # --- Utility DB Functions ---
 
 async def ensure_seed_data():
@@ -221,27 +269,27 @@ async def ensure_seed_data():
     await db.categories.insert_many([
         {"id": cid, "user_id": demo_id, "name": name, "icon": "", "color": "", "created_at": now_utc().isoformat()} for name, cid in cat_ids.items()
     ])
-    # accounts
+    # accounts (INR)
     cash_id = str(uuid.uuid4())
     bank_id = str(uuid.uuid4())
     wallet_id = str(uuid.uuid4())
     await db.accounts.insert_many([
-        {"id": cash_id, "user_id": demo_id, "name": "Cash", "type": "cash", "currency": "USD", "balance": 200.0, "created_at": now_utc().isoformat()},
-        {"id": bank_id, "user_id": demo_id, "name": "Bank", "type": "bank", "currency": "USD", "balance": 1500.0, "created_at": now_utc().isoformat()},
-        {"id": wallet_id, "user_id": demo_id, "name": "Wallet", "type": "wallet", "currency": "USD", "balance": 120.0, "created_at": now_utc().isoformat()},
+        {"id": cash_id, "user_id": demo_id, "name": "Cash", "type": "cash", "currency": "INR", "balance": 2000.0, "created_at": now_utc().isoformat()},
+        {"id": bank_id, "user_id": demo_id, "name": "Bank", "type": "bank", "currency": "INR", "balance": 15000.0, "created_at": now_utc().isoformat()},
+        {"id": wallet_id, "user_id": demo_id, "name": "Wallet", "type": "wallet", "currency": "INR", "balance": 1200.0, "created_at": now_utc().isoformat()},
     ])
     # transactions samples
     t1_id = str(uuid.uuid4())
     t2_id = str(uuid.uuid4())
     t3_id = str(uuid.uuid4())
     await db.transactions.insert_many([
-        {"id": t1_id, "user_id": demo_id, "title": "Groceries", "amount": 45.25, "currency": "USD", "type": "expense", "from_account_id": cash_id, "to_account_id": None, "category_id": cat_ids["Food"], "date": now_utc().isoformat(), "note": "Whole Foods", "owes": [{"user_id": alice_id, "amount": 22.62, "status": "open"}], "settled": False, "created_at": now_utc().isoformat()},
-        {"id": t2_id, "user_id": demo_id, "title": "Salary", "amount": 1500.0, "currency": "USD", "type": "income", "from_account_id": bank_id, "to_account_id": None, "category_id": None, "date": now_utc().isoformat(), "note": None, "owes": None, "settled": True, "created_at": now_utc().isoformat()},
-        {"id": t3_id, "user_id": alice_id, "title": "Dinner", "amount": 60.0, "currency": "USD", "type": "expense", "from_account_id": None, "to_account_id": None, "category_id": None, "date": now_utc().isoformat(), "note": None, "owes": [{"user_id": demo_id, "amount": 20.0, "status": "open"}], "settled": False, "created_at": now_utc().isoformat()},
+        {"id": t1_id, "user_id": demo_id, "title": "Groceries", "amount": 452.5, "currency": "INR", "type": "expense", "from_account_id": cash_id, "to_account_id": None, "category_id": cat_ids["Food"], "date": now_utc().isoformat(), "note": "Market", "owes": [{"user_id": alice_id, "amount": 226.25, "status": "open"}], "settled": False, "created_at": now_utc().isoformat()},
+        {"id": t2_id, "user_id": demo_id, "title": "Salary", "amount": 25000.0, "currency": "INR", "type": "income", "from_account_id": bank_id, "to_account_id": None, "category_id": None, "date": now_utc().isoformat(), "note": None, "owes": None, "settled": True, "created_at": now_utc().isoformat()},
+        {"id": t3_id, "user_id": alice_id, "title": "Dinner", "amount": 1200.0, "currency": "INR", "type": "expense", "from_account_id": None, "to_account_id": None, "category_id": None, "date": now_utc().isoformat(), "note": None, "owes": [{"user_id": demo_id, "amount": 400.0, "status": "open"}], "settled": False, "created_at": now_utc().isoformat()},
     ])
     # Adjust balances for demo user's accounts according to sample tx affecting their accounts
-    await db.accounts.update_one({"id": cash_id}, {"$inc": {"balance": -45.25}})
-    await db.accounts.update_one({"id": bank_id}, {"$inc": {"balance": +1500.0}})
+    await db.accounts.update_one({"id": cash_id}, {"$inc": {"balance": -452.5}})
+    await db.accounts.update_one({"id": bank_id}, {"$inc": {"balance": +25000.0}})
 
     await db.meta.insert_one({"key": "seeded", "at": now_utc().isoformat(), "value": True})
 
@@ -339,7 +387,6 @@ async def google_oauth_callback():
 @api.get("/accounts", response_model=List[Account])
 async def list_accounts(user=Depends(get_current_user)):
     items = await db.accounts.find({"user_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(1000)
-    # cast datetimes
     for it in items:
         it["created_at"] = datetime.fromisoformat(it["created_at"]) if isinstance(it.get("created_at"), str) else it["created_at"]
     return items
@@ -494,7 +541,6 @@ async def create_transaction(payload: TransactionCreate, user=Depends(get_curren
         await db.accounts.update_one({"id": to_acc["id"]}, {"$inc": {"balance": abs(payload.amount)}})
 
     await db.transactions.insert_one(doc)
-    # Cast back
     for k in ["date", "created_at"]:
         doc[k] = datetime.fromisoformat(doc[k])
     return Transaction(**doc)
@@ -504,6 +550,7 @@ async def create_transaction(payload: TransactionCreate, user=Depends(get_curren
 async def update_transaction(transaction_id: str, payload: TransactionUpdate, user=Depends(get_current_user)):
     tx = await db.transactions.find_one({"id": transaction_id, "user_id": user["id"]})
     if not tx:
+        # Allow edit if participant with owes? We'll still restrict to owner for simplicity
         raise HTTPException(status_code=404, detail={"errorCode": "NOT_FOUND", "message": "Transaction not found"})
     update = {k: v for k, v in payload.model_dump(exclude_none=True).items()}
     if update:
@@ -550,29 +597,185 @@ async def settle(payload: SettleReq, user=Depends(get_current_user)):
     owes = tx.get("owes", []) or []
     changed = False
     for oe in owes:
-        # Allow owner to settle any; allow participant to settle their own
         if (tx["user_id"] == uid and (payload.for_user_id is None or oe.get("user_id") == payload.for_user_id)) or (oe.get("user_id") == uid):
             if oe.get("status") == "open":
                 oe["status"] = "settled"
                 changed = True
     if not changed:
         return {"updated": False}
-    # if all settled, mark transaction settled
     all_settled = all(oe.get("status") == "settled" for oe in owes) if owes else True
     await db.transactions.update_one({"id": tx["id"]}, {"$set": {"owes": owes, "settled": all_settled}})
     return {"updated": True, "settled": all_settled}
+
+
+# IOU Requests
+@api.post("/requests", response_model=IOURequest)
+async def create_iou_request(payload: IOURequestCreate, user=Depends(get_current_user)):
+    target = await db.users.find_one({"email": payload.target_email})
+    if not target:
+        raise HTTPException(status_code=404, detail={"errorCode": "USER_NOT_FOUND", "message": "Target user not found"})
+    from_acc = await db.accounts.find_one({"id": payload.from_account_id, "user_id": user["id"]})
+    if not from_acc:
+        raise HTTPException(status_code=400, detail={"errorCode": "ACCOUNT_INVALID", "message": "From account not found"})
+    rid = str(uuid.uuid4())
+    doc = {
+        "id": rid,
+        "requester_id": user["id"],
+        "target_id": target["id"],
+        "title": payload.title,
+        "amount": float(payload.amount),
+        "currency": payload.currency,
+        "from_account_id": payload.from_account_id,
+        "category_id": payload.category_id,
+        "date": payload.date.isoformat(),
+        "note": payload.note,
+        "status": "pending",
+        "transaction_id": None,
+        "created_at": now_utc().isoformat(),
+    }
+    await db.iou_requests.insert_one(doc)
+    for k in ["date", "created_at"]:
+        doc[k] = datetime.fromisoformat(doc[k])
+    return IOURequest(**doc)
+
+
+class RequestsList(BaseModel):
+    incoming: List[IOURequest]
+    outgoing: List[IOURequest]
+    edit_incoming: List[EditRequest]
+    edit_outgoing: List[EditRequest]
+
+
+@api.get("/requests", response_model=RequestsList)
+async def list_requests(user=Depends(get_current_user)):
+    uid = user["id"]
+    in_docs = await db.iou_requests.find({"target_id": uid}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    out_docs = await db.iou_requests.find({"requester_id": uid}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    for col in (in_docs, out_docs):
+        for d in col:
+            for k in ["date", "created_at"]:
+                if isinstance(d.get(k), str):
+                    d[k] = datetime.fromisoformat(d[k])
+    # edit requests
+    ein = await db.edit_requests.find({"target_id": uid}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    eout = await db.edit_requests.find({"requester_id": uid}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    for col in (ein, eout):
+        for d in col:
+            if isinstance(d.get("created_at"), str):
+                d["created_at"] = datetime.fromisoformat(d["created_at"])
+    return RequestsList(incoming=[IOURequest(**d) for d in in_docs], outgoing=[IOURequest(**d) for d in out_docs], edit_incoming=[EditRequest(**d) for d in ein], edit_outgoing=[EditRequest(**d) for d in eout])
+
+
+@api.post("/requests/{request_id}/accept")
+async def accept_request(request_id: str, user=Depends(get_current_user)):
+    req = await db.iou_requests.find_one({"id": request_id})
+    if not req:
+        raise HTTPException(status_code=404, detail={"errorCode": "NOT_FOUND", "message": "Request not found"})
+    if req["target_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail={"errorCode": "FORBIDDEN", "message": "Only target can accept"})
+    if req.get("status") != "pending":
+        return {"ok": True, "status": req.get("status")}
+
+    # Create transaction for requester with owes entry listing target user
+    requester = await db.users.find_one({"id": req["requester_id"]})
+    if not requester:
+        raise HTTPException(status_code=400, detail={"errorCode": "USER_INVALID", "message": "Requester missing"})
+    from_acc = await db.accounts.find_one({"id": req["from_account_id"], "user_id": req["requester_id"]})
+    if not from_acc:
+        raise HTTPException(status_code=400, detail={"errorCode": "ACCOUNT_INVALID", "message": "From account not found for requester"})
+
+    tx = {
+        "id": str(uuid.uuid4()),
+        "user_id": req["requester_id"],
+        "title": req["title"],
+        "amount": float(req["amount"]),
+        "currency": req["currency"],
+        "type": "expense",
+        "from_account_id": req["from_account_id"],
+        "to_account_id": None,
+        "category_id": req.get("category_id"),
+        "date": req["date"],
+        "note": req.get("note"),
+        "owes": [{"user_id": req["target_id"], "amount": float(req["amount"]), "status": "open"}],
+        "settled": False,
+        "created_at": now_utc().isoformat(),
+    }
+    await db.accounts.update_one({"id": from_acc["id"]}, {"$inc": {"balance": -abs(float(req["amount"]))}})
+    await db.transactions.insert_one(tx)
+    await db.iou_requests.update_one({"id": request_id}, {"$set": {"status": "accepted", "transaction_id": tx["id"]}})
+    return {"ok": True, "transaction_id": tx["id"]}
+
+
+@api.post("/requests/{request_id}/decline")
+async def decline_request(request_id: str, user=Depends(get_current_user)):
+    req = await db.iou_requests.find_one({"id": request_id})
+    if not req:
+        raise HTTPException(status_code=404, detail={"errorCode": "NOT_FOUND", "message": "Request not found"})
+    if req["target_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail={"errorCode": "FORBIDDEN", "message": "Only target can decline"})
+    await db.iou_requests.update_one({"id": request_id}, {"$set": {"status": "declined"}})
+    return {"ok": True}
+
+
+# Edit requests for transactions with peers
+@api.post("/transactions/{transaction_id}/edit-request")
+async def request_edit_transaction(transaction_id: str, payload: EditRequestCreate, user=Depends(get_current_user)):
+    tx = await db.transactions.find_one({"id": transaction_id})
+    if not tx:
+        raise HTTPException(status_code=404, detail={"errorCode": "NOT_FOUND", "message": "Transaction not found"})
+    # If no peers involved, allow direct edit using PATCH
+    if not tx.get("owes"):
+        raise HTTPException(status_code=400, detail={"errorCode": "NO_PEERS", "message": "Transaction has no peers; edit directly."})
+    uid = user["id"]
+    # Determine target: if requester is owner, send to first owe user; else send to owner
+    if uid == tx["user_id"]:
+        target_id = tx["owes"][0]["user_id"]
+    else:
+        target_id = tx["user_id"]
+    er = {
+        "id": str(uuid.uuid4()),
+        "transaction_id": transaction_id,
+        "requester_id": uid,
+        "target_id": target_id,
+        "proposed": {k: v for k, v in payload.model_dump(exclude_none=True).items()},
+        "status": "pending",
+        "created_at": now_utc().isoformat(),
+    }
+    await db.edit_requests.insert_one(er)
+    er["created_at"] = datetime.fromisoformat(er["created_at"])
+    return EditRequest(**er)
+
+
+@api.post("/edit-requests/{edit_id}/accept")
+async def accept_edit_request(edit_id: str, user=Depends(get_current_user)):
+    er = await db.edit_requests.find_one({"id": edit_id})
+    if not er:
+        raise HTTPException(status_code=404, detail={"errorCode": "NOT_FOUND", "message": "Edit request not found"})
+    if er["target_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail={"errorCode": "FORBIDDEN", "message": "Only target can accept"})
+    await db.transactions.update_one({"id": er["transaction_id"]}, {"$set": er["proposed"]})
+    await db.edit_requests.update_one({"id": edit_id}, {"$set": {"status": "accepted"}})
+    return {"ok": True}
+
+
+@api.post("/edit-requests/{edit_id}/decline")
+async def decline_edit_request(edit_id: str, user=Depends(get_current_user)):
+    er = await db.edit_requests.find_one({"id": edit_id})
+    if not er:
+        raise HTTPException(status_code=404, detail={"errorCode": "NOT_FOUND", "message": "Edit request not found"})
+    if er["target_id"] != user["id"]:
+        raise HTTPException(status_code=403, detail={"errorCode": "FORBIDDEN", "message": "Only target can decline"})
+    await db.edit_requests.update_one({"id": edit_id}, {"$set": {"status": "declined"}})
+    return {"ok": True}
 
 
 # Dashboard
 @api.get("/dashboard", response_model=DashboardResp)
 async def dashboard(user=Depends(get_current_user)):
     uid = user["id"]
-    # total balance
     accounts = await db.accounts.find({"user_id": uid}, {"_id": 0}).to_list(1000)
     total_balance = sum(float(a.get("balance", 0)) for a in accounts)
-    # peer balances
     pb = await peers_balance(user)
-    # last 5 transactions for user
     last5_docs = await db.transactions.find({"user_id": uid}, {"_id": 0}).sort("date", -1).limit(5).to_list(5)
     for t in last5_docs:
         for k in ["date", "created_at"]:
