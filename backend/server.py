@@ -1,16 +1,20 @@
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, Body, Path, Query
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Body, Path, Query, Request
 from fastapi.security import OAuth2PasswordBearer
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
-from typing import List, Optional, Literal, Dict, Any
+from typing import List, Optional, Literal, Dict, Any, cast
 from datetime import datetime, timedelta, timezone
 import os
 import logging
 import uuid
 import bcrypt
 from jose import jwt, JWTError
+import httpx
+from starlette.responses import RedirectResponse
+import urllib.parse
+import secrets
 
 # --- Setup & Env ---
 ROOT_DIR = os.path.dirname(__file__)
@@ -66,6 +70,44 @@ async def get_current_user(token: str = Depends(oauth2_scheme)) -> Dict[str, Any
     if not user:
         raise credentials_error
     return user
+
+
+def decorate_transaction_for_viewer(raw: Dict[str, Any], viewer_id: str) -> Dict[str, Any]:
+    data: Dict[str, Any] = {**raw}
+    owes_list = data.get("owes") or []
+    role: Literal["owner", "participant"] = "owner" if data.get("user_id") == viewer_id else "participant"
+    viewer_amount: Optional[float] = None
+    viewer_status: Optional[str] = None
+
+    if owes_list:
+        if role == "participant":
+            share = next((oe for oe in owes_list if oe.get("user_id") == viewer_id), None)
+            if share:
+                viewer_amount = float(share.get("amount", 0) or 0)
+                viewer_status = share.get("status")
+            else:
+                viewer_status = "settled"
+        else:
+            total = sum(float(oe.get("amount", 0) or 0) for oe in owes_list)
+            open_amount = sum(float(oe.get("amount", 0) or 0) for oe in owes_list if oe.get("status") == "open")
+            viewer_amount = total if total else None
+            if viewer_amount is not None:
+                if open_amount == 0:
+                    viewer_status = "settled"
+                elif open_amount == viewer_amount:
+                    viewer_status = "open"
+                else:
+                    viewer_status = "mixed"
+
+    data["viewer_role"] = role
+    data["viewer_share_amount"] = viewer_amount
+    data["viewer_share_status"] = viewer_status
+
+    for key in ("date", "created_at"):
+        if isinstance(data.get(key), str):
+            data[key] = datetime.fromisoformat(data[key])
+
+    return data
 
 # --- Models ---
 
@@ -187,6 +229,9 @@ class Transaction(BaseModel):
     owes: Optional[List[OweEntry]] = None
     settled: bool = False
     created_at: datetime
+    viewer_role: Literal["owner", "participant"] = "owner"
+    viewer_share_amount: Optional[float] = None
+    viewer_share_status: Optional[Literal["open", "settled", "mixed"]] = None
 
 
 class TransactionUpdate(BaseModel):
@@ -364,7 +409,7 @@ async def refresh_token(payload: RefreshReq):
         uid = decoded.get("sub")
     except JWTError:
         raise HTTPException(status_code=401, detail={"errorCode": "INVALID_REFRESH", "message": "Refresh token invalid"})
-    return TokenPair(access_token=create_token(uid, "access"), refresh_token=create_token(uid, "refresh"))
+    return TokenPair(access_token=create_token(str(uid), "access"), refresh_token=create_token(str(uid), "refresh"))
 
 
 @api.get("/auth/me", response_model=UserPublic)
@@ -374,13 +419,108 @@ async def me(user=Depends(get_current_user)):
 
 @api.get("/auth/google", responses={501: {"model": ErrorModel}})
 async def google_oauth_start():
-    # Scaffolding until Client ID/Secret provided
-    raise HTTPException(status_code=501, detail={"errorCode": "OAUTH_NOT_CONFIGURED", "message": "Google OAuth not configured. Provide CLIENT_ID/SECRET & redirect URI."})
+    client_id = os.environ.get("GOOGLE_CLIENT_ID")
+    redirect_frontend = os.environ.get("OAUTH_REDIRECT_FRONTEND")
+    redirect_uri = os.environ.get("OAUTH_REDIRECT_URI") or f"{os.environ.get('BACKEND_BASE_URL','http://localhost:8000')}/api/auth/google/callback"
+    if not client_id:
+        raise HTTPException(status_code=501, detail={"errorCode": "OAUTH_NOT_CONFIGURED", "message": "Google OAuth not configured. Set GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in .env."})
+
+    state = secrets.token_urlsafe(16)
+    # store state in a very simple way - a real app should persist or use a signed state
+    # we'll include redirect_frontend in state parameters so callback can redirect
+    params = {
+        "client_id": client_id,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "redirect_uri": redirect_uri,
+        "state": state,
+        "access_type": "offline",
+        "prompt": "consent",
+    }
+    auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{urllib.parse.urlencode(params)}"
+    # redirect user agent to Google
+    return RedirectResponse(auth_url)
 
 
 @api.get("/auth/google/callback", responses={501: {"model": ErrorModel}})
-async def google_oauth_callback():
-    raise HTTPException(status_code=501, detail={"errorCode": "OAUTH_NOT_CONFIGURED", "message": "Google OAuth not configured."})
+async def google_oauth_callback(request: Request):
+    # Exchange code for tokens and sign-in the user
+    # NOTE: This endpoint expects query params 'code' and 'state'
+    q = request.query_params
+    code = q.get("code")
+    state = q.get("state")
+    if not code:
+        raise HTTPException(status_code=400, detail={"errorCode": "OAUTH_NO_CODE", "message": "Missing code from provider"})
+
+    client_id = os.environ.get("GOOGLE_CLIENT_ID")
+    client_secret = os.environ.get("GOOGLE_CLIENT_SECRET")
+    redirect_uri = os.environ.get("OAUTH_REDIRECT_URI") or f"{os.environ.get('BACKEND_BASE_URL','http://localhost:8000')}/api/auth/google/callback"
+    frontend_redirect = os.environ.get("OAUTH_REDIRECT_FRONTEND") or os.environ.get("FRONTEND_BASE_URL") or "http://localhost:3000/auth/oauth-redirect"
+
+    if not client_id or not client_secret:
+        raise HTTPException(status_code=501, detail={"errorCode": "OAUTH_NOT_CONFIGURED", "message": "Google OAuth not configured. Set GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET."})
+
+    token_url = "https://oauth2.googleapis.com/token"
+    async with httpx.AsyncClient() as client:
+        data = {
+            "code": code,
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "redirect_uri": redirect_uri,
+            "grant_type": "authorization_code",
+        }
+        tok_resp = await client.post(token_url, data=data, headers={"Accept": "application/json"}, timeout=10.0)
+        if tok_resp.status_code != 200:
+            raise HTTPException(status_code=400, detail={"errorCode": "TOKEN_EXCHANGE_FAILED", "message": "Failed to exchange code for token"})
+        tok_json = tok_resp.json()
+        access_token = tok_json.get("access_token")
+        id_token = tok_json.get("id_token")
+
+        # Get userinfo
+        userinfo = None
+        try:
+            ui = await client.get("https://www.googleapis.com/oauth2/v3/userinfo", headers={"Authorization": f"Bearer {access_token}"}, timeout=10.0)
+            if ui.status_code == 200:
+                userinfo = ui.json()
+        except Exception:
+            userinfo = None
+
+    if not userinfo:
+        raise HTTPException(status_code=400, detail={"errorCode": "USERINFO_FAILED", "message": "Failed to fetch user info from provider"})
+
+    email = userinfo.get("email")
+    name = userinfo.get("name") or userinfo.get("given_name") or email.split("@")[0]
+    google_sub = userinfo.get("sub")
+
+    # find or create user
+    user = await db.users.find_one({"email": email})
+    if not user:
+        uid = str(uuid.uuid4())
+        # Create a random password hash for record (unused) - user signs in with Google
+        random_pw = secrets.token_urlsafe(32)
+        user_doc = {
+            "id": uid,
+            "email": email,
+            "hashed_password": hash_password(random_pw),
+            "name": name,
+            "google_sub": google_sub,
+            "created_at": now_utc().isoformat(),
+        }
+        await db.users.insert_one(user_doc)
+        user = user_doc
+    else:
+        # ensure google_sub is stored
+        if not user.get("google_sub") and google_sub:
+            await db.users.update_one({"id": user["id"]}, {"$set": {"google_sub": google_sub}})
+
+    # create tokens
+    uid = user["id"]
+    tokens = TokenPair(access_token=create_token(uid, "access"), refresh_token=create_token(uid, "refresh"))
+
+    # Redirect back to frontend with tokens encoded in fragment (so not sent to server logs)
+    frag = urllib.parse.urlencode({"access_token": tokens.access_token, "refresh_token": tokens.refresh_token, "token_type": "bearer"})
+    redirect_to = f"{frontend_redirect}#{frag}"
+    return RedirectResponse(redirect_to)
 
 
 # Accounts
@@ -417,9 +557,11 @@ async def update_account(account_id: str = Path(...), payload: AccountUpdate = B
         raise HTTPException(status_code=404, detail={"errorCode": "NOT_FOUND", "message": "Account not found"})
     if update:
         await db.accounts.update_one({"id": account_id}, {"$set": update})
-    acc = await db.accounts.find_one({"id": account_id}, {"_id": 0})
-    acc["created_at"] = datetime.fromisoformat(acc["created_at"]) if isinstance(acc.get("created_at"), str) else acc["created_at"]
-    return Account(**acc)
+    acc_fresh = await db.accounts.find_one({"id": account_id}, {"_id": 0})
+    if not acc_fresh:
+        raise HTTPException(status_code=404, detail={"errorCode": "NOT_FOUND", "message": "Account not found"})
+    acc_fresh["created_at"] = datetime.fromisoformat(acc_fresh["created_at"]) if isinstance(acc_fresh.get("created_at"), str) else acc_fresh["created_at"]
+    return Account(**acc_fresh)
 
 
 # Categories
@@ -456,6 +598,8 @@ async def update_category(category_id: str, payload: CategoryUpdate, user=Depend
     if update:
         await db.categories.update_one({"id": category_id}, {"$set": update})
     fresh = await db.categories.find_one({"id": category_id}, {"_id": 0})
+    if not fresh:
+        raise HTTPException(status_code=404, detail={"errorCode": "NOT_FOUND", "message": "Category not found"})
     fresh["created_at"] = datetime.fromisoformat(fresh["created_at"]) if isinstance(fresh.get("created_at"), str) else fresh["created_at"]
     return Category(**fresh)
 
@@ -480,26 +624,32 @@ async def list_transactions(
     end_date: Optional[str] = Query(None),
     limit: int = Query(50, ge=1, le=200)
 ):
-    fil: Dict[str, Any] = {"user_id": user["id"]}
+    uid = user["id"]
+    conditions: List[Dict[str, Any]] = [{"$or": [{"user_id": uid}, {"owes.user_id": uid}]}]
+
     if account_id:
-        fil["$or"] = [{"from_account_id": account_id}, {"to_account_id": account_id}]
+        conditions.append({"$or": [{"from_account_id": account_id}, {"to_account_id": account_id}]})
     if category_id:
-        fil["category_id"] = category_id
+        conditions.append({"category_id": category_id})
     if q:
-        fil["title"] = {"$regex": q, "$options": "i"}
+        conditions.append({"title": {"$regex": q, "$options": "i"}})
     if start_date or end_date:
         date_filter: Dict[str, Any] = {}
         if start_date:
             date_filter["$gte"] = start_date
         if end_date:
             date_filter["$lte"] = end_date
-        fil["date"] = date_filter
-    txs = await db.transactions.find(fil, {"_id": 0}).sort("date", -1).limit(limit).to_list(length=limit)
-    for t in txs:
-        for k in ["date", "created_at"]:
-            if isinstance(t.get(k), str):
-                t[k] = datetime.fromisoformat(t[k])
-    return txs
+        conditions.append({"date": date_filter})
+
+    query: Dict[str, Any]
+    if len(conditions) == 1:
+        query = conditions[0]
+    else:
+        query = {"$and": conditions}
+
+    docs = await db.transactions.find(query, {"_id": 0}).sort("date", -1).limit(limit).to_list(length=limit)
+    hydrated = [decorate_transaction_for_viewer(doc, uid) for doc in docs]
+    return hydrated
 
 
 @api.post("/transactions", response_model=Transaction, responses={400: {"model": ErrorModel}})
@@ -533,17 +683,19 @@ async def create_transaction(payload: TransactionCreate, user=Depends(get_curren
 
     # Adjust balances (best-effort atomic)
     if payload.type == "expense":
+        assert from_acc is not None
         await db.accounts.update_one({"id": from_acc["id"]}, {"$inc": {"balance": -abs(payload.amount)}})
     elif payload.type == "income":
+        assert from_acc is not None
         await db.accounts.update_one({"id": from_acc["id"]}, {"$inc": {"balance": abs(payload.amount)}})
     elif payload.type == "transfer":
+        assert from_acc is not None and to_acc is not None
         await db.accounts.update_one({"id": from_acc["id"]}, {"$inc": {"balance": -abs(payload.amount)}})
         await db.accounts.update_one({"id": to_acc["id"]}, {"$inc": {"balance": abs(payload.amount)}})
 
     await db.transactions.insert_one(doc)
-    for k in ["date", "created_at"]:
-        doc[k] = datetime.fromisoformat(doc[k])
-    return Transaction(**doc)
+    decorated = decorate_transaction_for_viewer(doc, user["id"])
+    return Transaction(**decorated)
 
 
 @api.patch("/transactions/{transaction_id}", response_model=Transaction)
@@ -556,10 +708,10 @@ async def update_transaction(transaction_id: str, payload: TransactionUpdate, us
     if update:
         await db.transactions.update_one({"id": transaction_id}, {"$set": update})
     fresh = await db.transactions.find_one({"id": transaction_id}, {"_id": 0})
-    for k in ["date", "created_at"]:
-        if isinstance(fresh.get(k), str):
-            fresh[k] = datetime.fromisoformat(fresh[k])
-    return Transaction(**fresh)
+    if not fresh:
+        raise HTTPException(status_code=404, detail={"errorCode": "NOT_FOUND", "message": "Transaction not found"})
+    decorated = decorate_transaction_for_viewer(fresh, user["id"])
+    return Transaction(**decorated)
 
 
 # Owes & Settle
@@ -580,7 +732,7 @@ async def peers_balance(user=Depends(get_current_user)):
             if oe.get("status") == "open":
                 owed_to_you += float(oe.get("amount", 0))
     # others created tx where you appear in owes
-    cursor2 = db.transactions.find({"user_id": {"$ne": uid}, "owes.user_id": uid})
+    cursor2 = db.transactions.find({"owes": {"$exists": True, "$ne": []}, "owes.user_id": uid})
     async for tx in cursor2:
         for oe in (tx.get("owes") or []):
             if oe.get("user_id") == uid and oe.get("status") == "open":
@@ -594,7 +746,8 @@ async def settle(payload: SettleReq, user=Depends(get_current_user)):
     if not tx:
         raise HTTPException(status_code=404, detail={"errorCode": "NOT_FOUND", "message": "Transaction not found"})
     uid = user["id"]
-    owes = tx.get("owes", []) or []
+    owes_raw = cast(List[Dict[str, Any]], tx.get("owes") or [])
+    owes: List[Dict[str, Any]] = [dict(oe) for oe in owes_raw]
     changed = False
     for oe in owes:
         if (tx["user_id"] == uid and (payload.for_user_id is None or oe.get("user_id") == payload.for_user_id)) or (oe.get("user_id") == uid):
@@ -696,8 +849,8 @@ async def accept_request(request_id: str, user=Depends(get_current_user)):
         "category_id": req.get("category_id"),
         "date": req["date"],
         "note": req.get("note"),
-        "owes": [{"user_id": req["target_id"], "amount": float(req["amount"]), "status": "open"}],
-        "settled": False,
+        "owes": [{"user_id": req["target_id"], "amount": float(req["amount"]), "status": "settled"}],
+        "settled": True,
         "created_at": now_utc().isoformat(),
     }
     await db.accounts.update_one({"id": from_acc["id"]}, {"$inc": {"balance": -abs(float(req["amount"]))}})
@@ -776,12 +929,9 @@ async def dashboard(user=Depends(get_current_user)):
     accounts = await db.accounts.find({"user_id": uid}, {"_id": 0}).to_list(1000)
     total_balance = sum(float(a.get("balance", 0)) for a in accounts)
     pb = await peers_balance(user)
-    last5_docs = await db.transactions.find({"user_id": uid}, {"_id": 0}).sort("date", -1).limit(5).to_list(5)
-    for t in last5_docs:
-        for k in ["date", "created_at"]:
-            if isinstance(t.get(k), str):
-                t[k] = datetime.fromisoformat(t[k])
-    last5 = [Transaction(**t) for t in last5_docs]
+    last5_docs = await db.transactions.find({"$or": [{"user_id": uid}, {"owes.user_id": uid}]}, {"_id": 0}).sort("date", -1).limit(5).to_list(5)
+    decorated_last5 = [decorate_transaction_for_viewer(doc, uid) for doc in last5_docs]
+    last5 = [Transaction(**t) for t in decorated_last5]
     return DashboardResp(total_balance=round(total_balance, 2), owed_to_you=pb["owed_to_you"], you_owe=pb["you_owe"], last5=last5)
 
 

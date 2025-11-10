@@ -1,0 +1,1 @@
+"""PulseBudget backend application package."""

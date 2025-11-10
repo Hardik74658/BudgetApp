@@ -26,21 +26,27 @@ export default function Dashboard() {
             <h3 className="font-semibold" data-testid="dashboard-last5-title">Last 5 transactions</h3>
           </div>
           <div className="space-y-2" data-testid="dashboard-last5-list">
-            {data.last5.map((t) => (
-              <div key={t.id} className="flex items-center justify-between p-3 rounded-xl border" data-testid={`dashboard-last5-item-${t.id}`}>
-                <div className="flex items-center gap-3">
-                  <div className="h-9 w-9 rounded-full bg-[#4169E1]/10" />
-                  <div>
-                    <div className="font-medium">{t.title}</div>
-                    <div className="text-xs text-gray-500">{new Date(t.date).toLocaleString()}</div>
+            {data.last5.map((t) => {
+              const shareLabel = t.viewer_role === "participant"
+                ? (t.viewer_share_status === "open" ? `You owe ${formatINR(t.viewer_share_amount || 0)}` : "Shared · settled")
+                : (t.viewer_share_amount ? `${t.viewer_share_status === "open" ? "Collect" : t.viewer_share_status === "mixed" ? "Partial" : "Settled"}` : null);
+              return (
+                <div key={t.id} className="flex items-center justify-between p-3 rounded-xl border" data-testid={`dashboard-last5-item-${t.id}`}>
+                  <div className="flex items-center gap-3">
+                    <div className="h-9 w-9 rounded-full bg-[#4169E1]/10" />
+                    <div>
+                      <div className="font-medium">{t.title}</div>
+                      <div className="text-xs text-gray-500">{new Date(t.date).toLocaleString()}</div>
+                      {shareLabel && <div className="text-xs mt-1 text-[#DC2626]">{shareLabel}</div>}
+                    </div>
                   </div>
+                  <div className={t.type === "income" ? "text-[#90EE90]" : t.type === "expense" ? "text-[#DC2626]" : ""}>
+                    {t.type === "income" ? "+" : t.type === "expense" ? "-" : "±"}{formatINR(t.amount)}
+                  </div>
+                  {t.category_id && <Badge className="rounded-full">{t.category_id.slice(0,6)}</Badge>}
                 </div>
-                <div className={t.type === "income" ? "text-[#90EE90]" : t.type === "expense" ? "text-[#DC2626]" : ""}>
-                  {t.type === "income" ? "+" : t.type === "expense" ? "-" : "±"}{formatINR(t.amount)}
-                </div>
-                {t.category_id && <Badge className="rounded-full">{t.category_id.slice(0,6)}</Badge>}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </CardContent>
       </Card>

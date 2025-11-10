@@ -29,7 +29,9 @@ export default function Login() {
   };
 
   const loginGoogle = () => {
-    toast.info("Google OAuth to be configured", { duration: 2000 });
+    // Start OAuth flow by redirecting the browser to backend OAuth start
+    const backend = process.env.REACT_APP_BACKEND_URL || "http://localhost:8000";
+    window.location.href = `${backend}/api/auth/google`;
   };
 
   return (

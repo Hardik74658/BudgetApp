@@ -60,6 +60,7 @@ import Transactions from "@/pages/Transactions";
 import Categories from "@/pages/Categories";
 import Owes from "@/pages/Owes";
 import Profile from "@/pages/Profile";
+import OAuthRedirect from "@/pages/OAuthRedirect";
 
 function App() {
   useEffect(() => {
@@ -75,6 +76,7 @@ function App() {
           <Route path="/" element={<Landing />} />
           <Route path="/auth/login" element={<Login />} />
           <Route path="/auth/signup" element={<Signup />} />
+          <Route path="/auth/oauth-redirect" element={<OAuthRedirect />} />
           <Route path="/dashboard" element={<Protected><Nav /><Dashboard /></Protected>} />
           <Route path="/accounts" element={<Protected><Nav /><Accounts /></Protected>} />
           <Route path="/transactions" element={<Protected><Nav /><Transactions /></Protected>} />

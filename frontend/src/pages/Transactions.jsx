@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { formatINR } from "@/lib/money";
 
@@ -82,15 +83,36 @@ export default function Transactions() {
         </Dialog>
       </CardContent></Card>
       <div className="space-y-2" data-testid="transactions-list">
-        {items.map((t)=> (
-          <div key={t.id} className="flex items-center justify-between p-3 rounded-xl border card-hover" data-testid={`transactions-item-${t.id}`}>
-            <div className="font-medium">{t.title}</div>
-            <div>{new Date(t.date).toLocaleString()}</div>
-            <div className={t.type === "income" ? "text-[#90EE90]" : t.type === "expense" ? "text-[#DC2626]" : ""}>
-              {t.type === "income" ? "+" : t.type === "expense" ? "-" : "±"}{formatINR(t.amount)}
+        {items.map((t)=> {
+          const openShares = (t.owes || []).filter((oe)=> oe.status === "open");
+          const shareLabel = t.viewer_role === "participant"
+            ? (t.viewer_share_status === "open" ? `You owe ${formatINR(t.viewer_share_amount || 0)}` : "Your share settled")
+            : (t.viewer_share_amount ? `${t.viewer_share_status === "open" ? "Collect" : t.viewer_share_status === "mixed" ? "Partial" : "All settled"}` : null);
+          return (
+            <div key={t.id} className="p-4 rounded-xl border card-hover flex flex-col gap-2" data-testid={`transactions-item-${t.id}`}>
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-col">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium">{t.title}</span>
+                    {shareLabel && (
+                      <Badge variant={t.viewer_share_status === "open" ? "destructive" : "secondary"}>{shareLabel}</Badge>
+                    )}
+                  </div>
+                  <span className="text-xs text-gray-500">{new Date(t.date).toLocaleString()}</span>
+                  {t.viewer_role === "owner" && t.owes && t.owes.length > 0 && (
+                    <span className="text-xs text-gray-500">{openShares.length} open · {t.owes.length} participants</span>
+                  )}
+                  {t.viewer_role === "participant" && t.viewer_share_status === "open" && (
+                    <span className="text-xs text-[#DC2626]">Pending payment of {formatINR(t.viewer_share_amount || 0)}</span>
+                  )}
+                </div>
+                <div className={t.type === "income" ? "text-[#90EE90]" : t.type === "expense" ? "text-[#DC2626]" : ""}>
+                  {t.type === "income" ? "+" : t.type === "expense" ? "-" : "±"}{formatINR(t.amount)}
+                </div>
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

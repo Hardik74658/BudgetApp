@@ -17,7 +17,7 @@ export default function Owes() {
       api.get("/requests"),
     ]);
     setBalances(pb);
-    setTxs(items.filter((t)=> (t.owes||[]).length>0));
+  setTxs(items.filter((t)=> (t.viewer_share_amount || (t.owes||[]).length>0)));
     setRequests(reqs);
   };
 
@@ -42,15 +42,23 @@ export default function Owes() {
       <Card className="rounded-2xl card-hover"><CardContent className="p-5 space-y-3">
         <h3 className="font-semibold" data-testid="owes-list-title">IOUs</h3>
         <div className="space-y-2" data-testid="owes-list">
-          {txs.map((t)=> (
-            <div key={t.id} className="flex items-center justify-between p-3 rounded-xl border" data-testid={`owe-item-${t.id}`}>
-              <div>
-                <div className="font-medium">{t.title}</div>
-                <div className="text-xs text-gray-500">{(t.owes||[]).filter(o=>o.status==="open").length} open</div>
+          {txs.map((t)=> {
+            const openShares = (t.owes||[]).filter((o)=>o.status==="open");
+            const actionLabel = t.viewer_role === "participant" ? (t.viewer_share_status === "open" ? "Mark Paid" : "Done") : (t.viewer_share_status === "open" ? "Mark Collected" : t.viewer_share_status === "mixed" ? "Mark Remaining" : "All Settled");
+            const canSettle = t.viewer_share_status === "open" || (t.viewer_role === "owner" && t.viewer_share_status === "mixed");
+            const infoLine = t.viewer_role === "participant"
+              ? (t.viewer_share_status === "open" ? `You owe ${formatINR(t.viewer_share_amount || 0)}` : `Settled share`)
+              : `${openShares.length} open · ${formatINR(t.viewer_share_amount || 0)} outstanding`;
+            return (
+              <div key={t.id} className="flex items-center justify-between p-3 rounded-xl border" data-testid={`owe-item-${t.id}`}>
+                <div>
+                  <div className="font-medium">{t.title}</div>
+                  <div className="text-xs text-gray-500">{infoLine}</div>
+                </div>
+                <Button onClick={()=>settle(t.id)} disabled={!canSettle} className={`rounded-full ${canSettle ? "bg-[#4169E1] hover:bg-[#3258cf]" : "bg-gray-300 cursor-not-allowed"}`} data-testid={`settle-button-${t.id}`}>{actionLabel}</Button>
               </div>
-              <Button onClick={()=>settle(t.id)} className="rounded-full bg-[#4169E1] hover:bg-[#3258cf]" data-testid={`settle-button-${t.id}`}>Settle</Button>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </CardContent></Card>
 
